@@ -54,6 +54,7 @@
 #include <deal.II/base/symmetric_tensor.h>
 #include <deal.II/base/tensor.h>
 #include <deal.II/base/timer.h>
+#include <deal.II/base/utilities.h>
 #include <deal.II/base/work_stream.h>
 #include <deal.II/dofs/dof_renumbering.h>
 #include <deal.II/dofs/dof_tools.h>
@@ -127,6 +128,7 @@ namespace Flexodeal
       unsigned int poly_degree;
       unsigned int quad_order;
       std::string  type_of_simulation;
+      std::vector<double> acceleration;
 
       static void declare_parameters(ParameterHandler &prm);
 
@@ -152,6 +154,12 @@ namespace Flexodeal
                           "quasi-static",
                           Patterns::Selection("quasi-static|dynamic"),
                           "Type of simulation (quasi-static or dynamic)");
+
+        prm.declare_entry(
+          "Acceleration vector",
+          "0.0, 0.0, 0.0",
+          Patterns::List(Patterns::Double(), 3, 3, ","),
+          "Constant acceleration vector in the x, y, and z directions");
       }
       prm.leave_subsection();
     }
@@ -163,6 +171,9 @@ namespace Flexodeal
         poly_degree = prm.get_integer("Polynomial degree");
         quad_order  = prm.get_integer("Quadrature order");
         type_of_simulation = prm.get("Type of simulation");
+        acceleration =
+          Utilities::string_to_double(
+            Utilities::split_string_list(prm.get("Acceleration vector")));
       }
       prm.leave_subsection();
     }
@@ -4160,6 +4171,11 @@ namespace Flexodeal
     const double material_density = parameters.muscle_density;
     const double dt               = time.get_delta_t();
 
+    Tensor<1, dim> acceleration;
+    AssertDimension(parameters.acceleration.size(), dim);
+    for (unsigned int d = 0; d < dim; ++d)
+      acceleration[d] = parameters.acceleration[d];
+
     // Now we build the local cell stiffness matrix and RHS vector. Since the
     // global and local system matrices are symmetric, we can exploit this
     // property by building only the lower half of the local matrix and copying
@@ -4232,6 +4248,10 @@ namespace Flexodeal
               data.cell_rhs(i) += material_density * std::pow(dt,-1) * velocity_previous * vector_N[i] * JxW;
               data.cell_rhs(i) += material_density * std::pow(dt,-2) * displacement_previous * vector_N[i] * JxW;
             }
+
+            if (i_group == u_dof && acceleration.norm() != 0.0)
+              data.cell_rhs(i) += material_density *
+                                  (vector_N[i] * acceleration) * JxW;
 
             // Before we go into the inner loop, we have one final chance to
             // introduce some optimizations. We've already taken into account
